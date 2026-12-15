@@ -229,7 +229,7 @@
                   <geom name="left_wrist_roll_collision" class="collision" type="capsule" size="0.024" fromto="0.024 0 0 0.053 0 0"/>
                   <body name="left_wrist_pitch_link" pos="0.053 0 0">
                     <inertial pos="0.0225121 -0.00014957 -0.0006746" quat="0.621742 0.351469 0.601172 0.358467" mass="0.575" diaginertia="0.000487596 0.000487332 0.000193483"/>
-                    <joint name="left_wrist_pitch_joint" type="hinge" axis="0 1 0" range="-0.5236 0.5236" actuatorfrcrange="-6 6"/>
+                    <joint name="left_wrist_pitch_joint" type="hinge" axis="0 1 0" range="-2.0944 2.0944" actuatorfrcrange="-6 6"/>
                     <geom class="visual" mesh="left_wrist_pitch_link"/>
                     <geom name="left_hand_collision" class="collision" type="capsule" size="0.030" fromto="0 0 0 0.045 0 0"/>
                   </body>
@@ -263,7 +263,7 @@
                   <geom name="right_wrist_roll_collision" class="collision" type="capsule" size="0.024" fromto="0.024 0 0 0.053 0 0"/>
                   <body name="right_wrist_pitch_link" pos="0.053 0 0">
                     <inertial pos="0.0224977 0.00014957 -0.00067803" quat="0.424067 0.559328 0.415264 0.578684" mass="0.575" diaginertia="0.000487178 0.000486987 0.000193495"/>
-                    <joint name="right_wrist_pitch_joint" type="hinge" axis="0 1 0" range="-0.5236 0.5236" actuatorfrcrange="-6 6"/>
+                    <joint name="right_wrist_pitch_joint" type="hinge" axis="0 1 0" range="-2.0944 2.0944" actuatorfrcrange="-6 6"/>
                     <geom class="visual" mesh="right_wrist_pitch_link"/>
                     <geom name="right_hand_collision" class="collision" type="capsule" size="0.030" fromto="0 0 0 0.045 0 0"/>
                   </body>

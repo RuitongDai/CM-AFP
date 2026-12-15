@@ -1,4 +1,6 @@
-from typing import Any
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
@@ -7,9 +9,8 @@ from tqdm import tqdm
 
 import mjlab
 from mjlab.entity import Entity
-from mjlab.scene import Scene
+from mjlab.scene import Scene, SceneCfg
 from mjlab.sim.sim import Simulation, SimulationCfg
-from mjlab.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env_cfg
 from mjlab.utils.lab_api.math import (
   axis_angle_from_quat,
   quat_conjugate,
@@ -20,12 +21,46 @@ from mjlab.viewer.offscreen_renderer import OffscreenRenderer
 from mjlab.viewer.viewer_config import ViewerConfig
 
 
+# The project keeps its Python assets under the cm-afp directory.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cm-afp"))
+from asset.robot.E1 import get_e1_25dof_robot_cfg
+
+# Column order of the E1 GMR export, after root XYZ and quaternion XYZW.
+CSV_JOINT_NAMES = (
+  "left_hip_pitch_joint",
+  "left_hip_roll_joint",
+  "left_hip_yaw_joint",
+  "left_knee_joint",
+  "left_ankle_pitch_joint",
+  "left_ankle_roll_joint",
+  "right_hip_pitch_joint",
+  "right_hip_roll_joint",
+  "right_hip_yaw_joint",
+  "right_knee_joint",
+  "right_ankle_pitch_joint",
+  "right_ankle_roll_joint",
+  "waist_yaw_joint",
+  "left_shoulder_pitch_joint",
+  "left_shoulder_roll_joint",
+  "left_shoulder_yaw_joint",
+  "left_elbow_joint",
+  "left_wrist_roll_joint",
+  "left_wrist_pitch_joint",
+  "right_shoulder_pitch_joint",
+  "right_shoulder_roll_joint",
+  "right_shoulder_yaw_joint",
+  "right_elbow_joint",
+  "right_wrist_roll_joint",
+  "right_wrist_pitch_joint",
+)
+
+
 class MotionLoader:
   def __init__(
     self,
     motion_file: str,
-    input_fps: int,
-    output_fps: int,
+    input_fps: float,
+    output_fps: float,
     device: torch.device | str,
     line_range: tuple[int, int] | None = None,
   ):
@@ -34,7 +69,6 @@ class MotionLoader:
     self.output_fps = output_fps
     self.input_dt = 1.0 / self.input_fps
     self.output_dt = 1.0 / self.output_fps
-    self.current_idx = 0
     self.device = device
     self.line_range = line_range
     self._load_motion()
@@ -43,6 +77,10 @@ class MotionLoader:
 
   def _load_motion(self):
     """Loads the motion from the csv file."""
+    if self.line_range is not None:
+      first, last = self.line_range
+      if first < 1 or last < first:
+        raise ValueError("--line-range must contain 1-based, inclusive start and end rows.")
     if self.line_range is None:
       motion = torch.from_numpy(np.loadtxt(self.motion_file, delimiter=","))
     else:
@@ -54,13 +92,20 @@ class MotionLoader:
           max_rows=self.line_range[1] - self.line_range[0] + 1,
         )
       )
+    if motion.ndim != 2 or motion.shape[1] != 7 + len(CSV_JOINT_NAMES):
+      raise ValueError(f"Expected 32 columns (XYZ, XYZW, 25 E1 joints), got {motion.shape}.")
+    if len(motion) < 2 or not torch.isfinite(motion).all():
+      raise ValueError("Expected at least two finite motion frames.")
     motion = motion.to(torch.float32).to(self.device)
-    # motion[:, 2] -= 0.05
     self.motion_base_poss_input = motion[:, :3]
     self.motion_base_rots_input = motion[:, 3:7]
     self.motion_base_rots_input = self.motion_base_rots_input[
       :, [3, 0, 1, 2]
     ]  # convert to wxyz
+    norms = self.motion_base_rots_input.norm(dim=1, keepdim=True)
+    if (norms < 1e-8).any():
+      raise ValueError("Root orientation contains a zero quaternion.")
+    self.motion_base_rots_input = self.motion_base_rots_input / norms
     self.motion_dof_poss_input = motion[:, 7:]
 
     self.input_frames = motion.shape[0]
@@ -68,10 +113,17 @@ class MotionLoader:
 
   def _interpolate_motion(self):
     """Interpolates the motion to the output fps."""
-    times = torch.arange(
-      0, self.duration, self.output_dt, device=self.device, dtype=torch.float32
-    )
-    self.output_frames = times.shape[0]
+    if self.input_fps == self.output_fps:
+      self.motion_base_poss = self.motion_base_poss_input
+      self.motion_base_rots = self.motion_base_rots_input
+      self.motion_dof_poss = self.motion_dof_poss_input
+      self.output_frames = self.input_frames
+      return
+
+    self.output_frames = int(np.floor(self.duration * self.output_fps + 1e-9)) + 1
+    if self.output_frames < 2:
+      raise ValueError("Clip is too short for the requested output frame rate.")
+    times = torch.arange(self.output_frames, device=self.device) * self.output_dt
     index_0, index_1, blend = self._compute_frame_blend(times)
     self.motion_base_poss = self._lerp(
       self.motion_base_poss_input[index_0],
@@ -114,9 +166,9 @@ class MotionLoader:
     self, times: torch.Tensor
   ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Computes the frame blend for the motion."""
-    phase = times / self.duration
+    phase = (times / self.duration).clamp(0, 1)
     index_0 = (phase * (self.input_frames - 1)).floor().long()
-    index_1 = torch.minimum(index_0 + 1, torch.tensor(self.input_frames - 1))
+    index_1 = (index_0 + 1).clamp(max=self.input_frames - 1)
     blend = phase * (self.input_frames - 1) - index_0
     return index_0, index_1, blend
 
@@ -141,43 +193,11 @@ class MotionLoader:
     Returns:
       shape (B, 3).
     """
-    q_prev, q_next = rotations[:-2], rotations[2:]
-    q_rel = quat_mul(q_next, quat_conjugate(q_prev))  # shape (B−2, 4)
-
-    omega = axis_angle_from_quat(q_rel) / (2.0 * dt)  # shape (B−2, 3)
-    omega = torch.cat(
-      [omega[:1], omega, omega[-1:]], dim=0
-    )  # repeat first and last sample
-    return omega
-
-  def get_next_state(
-    self,
-  ) -> tuple[
-    tuple[
-      torch.Tensor,
-      torch.Tensor,
-      torch.Tensor,
-      torch.Tensor,
-      torch.Tensor,
-      torch.Tensor,
-    ],
-    bool,
-  ]:
-    """Gets the next state of the motion."""
-    state = (
-      self.motion_base_poss[self.current_idx : self.current_idx + 1],
-      self.motion_base_rots[self.current_idx : self.current_idx + 1],
-      self.motion_base_lin_vels[self.current_idx : self.current_idx + 1],
-      self.motion_base_ang_vels[self.current_idx : self.current_idx + 1],
-      self.motion_dof_poss[self.current_idx : self.current_idx + 1],
-      self.motion_dof_vels[self.current_idx : self.current_idx + 1],
-    )
-    self.current_idx += 1
-    reset_flag = False
-    if self.current_idx >= self.output_frames:
-      self.current_idx = 0
-      reset_flag = True
-    return state, reset_flag
+    idx = torch.arange(len(rotations), device=rotations.device)
+    prev = (idx - 1).clamp(min=0)
+    nxt = (idx + 1).clamp(max=len(rotations) - 1)
+    delta = quat_mul(rotations[nxt], quat_conjugate(rotations[prev]))
+    return axis_angle_from_quat(delta) / ((nxt - prev) * dt).unsqueeze(1)
 
 
 def run_sim(
@@ -203,46 +223,21 @@ def run_sim(
   robot: Entity = scene["robot"]
   robot_joint_indexes = robot.find_joints(joint_names, preserve_order=True)[0]
 
-  log: dict[str, Any] = {
-    "fps": [output_fps],
-    "joint_pos": [],
-    "joint_vel": [],
-    "body_pos_w": [],
-    "body_quat_w": [],
-    "body_lin_vel_w": [],
-    "body_ang_vel_w": [],
-  }
-  file_saved = False
-
+  fields = (
+    "joint_pos", "joint_vel", "body_pos_w", "body_quat_w",
+    "body_lin_vel_w", "body_ang_vel_w",
+  )
+  log = {field: [] for field in fields}
   frames = []
   scene.reset()
 
-  print(f"\nStarting simulation with {motion.output_frames} frames...")
-  if render:
-    print("Rendering enabled - generating video frames...")
-
-  # Create progress bar
-  pbar = tqdm(
-    total=motion.output_frames,
-    desc="Processing frames",
-    unit="frame",
-    ncols=100,
-    bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]",
-  )
-
-  frame_count = 0
-  while not file_saved:
-    (
-      (
-        motion_base_pos,
-        motion_base_rot,
-        motion_base_lin_vel,
-        motion_base_ang_vel,
-        motion_dof_pos,
-        motion_dof_vel,
-      ),
-      reset_flag,
-    ) = motion.get_next_state()
+  for i in tqdm(range(motion.output_frames), desc="Converting E1 motion", unit="frame"):
+    motion_base_pos = motion.motion_base_poss[i]
+    motion_base_rot = motion.motion_base_rots[i]
+    motion_base_lin_vel = motion.motion_base_lin_vels[i]
+    motion_base_ang_vel = motion.motion_base_ang_vels[i]
+    motion_dof_pos = motion.motion_dof_poss[i]
+    motion_dof_vel = motion.motion_dof_vels[i]
 
     root_states = robot.data.default_root_state.clone()
     root_states[:, 0:3] = motion_base_pos
@@ -264,82 +259,42 @@ def run_sim(
       renderer.update(sim.data)
       frames.append(renderer.render())
 
-    if not file_saved:
-      log["joint_pos"].append(robot.data.joint_pos[0, :].cpu().numpy().copy())
-      log["joint_vel"].append(robot.data.joint_vel[0, :].cpu().numpy().copy())
-      log["body_pos_w"].append(robot.data.body_link_pos_w[0, :].cpu().numpy().copy())
-      log["body_quat_w"].append(robot.data.body_link_quat_w[0, :].cpu().numpy().copy())
-      log["body_lin_vel_w"].append(
-        robot.data.body_link_lin_vel_w[0, :].cpu().numpy().copy()
-      )
-      log["body_ang_vel_w"].append(
-        robot.data.body_link_ang_vel_w[0, :].cpu().numpy().copy()
-      )
+    log["joint_pos"].append(robot.data.joint_pos[0, :].cpu().numpy().copy())
+    log["joint_vel"].append(robot.data.joint_vel[0, :].cpu().numpy().copy())
+    log["body_pos_w"].append(robot.data.body_link_pos_w[0, :].cpu().numpy().copy())
+    log["body_quat_w"].append(robot.data.body_link_quat_w[0, :].cpu().numpy().copy())
+    log["body_lin_vel_w"].append(
+      robot.data.body_link_lin_vel_w[0, :].cpu().numpy().copy()
+    )
+    log["body_ang_vel_w"].append(
+      robot.data.body_link_ang_vel_w[0, :].cpu().numpy().copy()
+    )
 
-      torch.testing.assert_close(
-        robot.data.body_link_lin_vel_w[0, 0], motion_base_lin_vel[0]
-      )
-      torch.testing.assert_close(
-        robot.data.body_link_ang_vel_w[0, 0], motion_base_ang_vel[0]
-      )
+    torch.testing.assert_close(
+      robot.data.body_link_lin_vel_w[0, 0], motion_base_lin_vel
+    )
+    torch.testing.assert_close(
+      robot.data.body_link_ang_vel_w[0, 0], motion_base_ang_vel
+    )
 
-      frame_count += 1
-      pbar.update(1)
+  output_path = Path(output_name)
+  output_path.parent.mkdir(parents=True, exist_ok=True)
+  with TemporaryDirectory(dir=output_path.parent) as staging:
+    staged_file = Path(staging) / "motion.npz"
+    np.savez(staged_file, fps=[output_fps], **{k: np.stack(v) for k, v in log.items()})
+    staged_file.replace(output_path)
+  print(f"Saved {motion.output_frames} frames to {output_path}")
 
-      if frame_count % 100 == 0:  # Update every 100 frames to avoid spam
-        elapsed_time = frame_count / output_fps
-        pbar.set_description(f"Processing frames (t={elapsed_time:.1f}s)")
+  if render:
+    import mediapy as media
 
-      if reset_flag and not file_saved:
-        file_saved = True
-        pbar.close()
-
-        print("\nStacking arrays and saving data...")
-        for k in (
-          "joint_pos",
-          "joint_vel",
-          "body_pos_w",
-          "body_quat_w",
-          "body_lin_vel_w",
-          "body_ang_vel_w",
-        ):
-          log[k] = np.stack(log[k], axis=0)
-
-        print("Saving to /tmp/motion.npz...")
-        np.savez("/tmp/motion.npz", **log)
-
-        print("Uploading to Weights & Biases...")
-        import wandb
-
-        COLLECTION = output_name
-        run = wandb.init(project="csv_to_npz", name=COLLECTION)
-        print(f"[INFO]: Logging motion to wandb: {COLLECTION}")
-        REGISTRY = "motions"
-        logged_artifact = run.log_artifact(
-          artifact_or_path="/tmp/motion.npz", name=COLLECTION, type=REGISTRY
-        )
-        run.link_artifact(
-          artifact=logged_artifact,
-          target_path=f"wandb-registry-{REGISTRY}/{COLLECTION}",
-        )
-        print(f"[INFO]: Motion saved to wandb registry: {REGISTRY}/{COLLECTION}")
-
-        if render:
-          import mediapy as media
-
-          print("Creating video...")
-          media.write_video("./motion.mp4", frames, fps=output_fps)
-
-          print("Logging video to wandb...")
-          wandb.log({"motion_video": wandb.Video("./motion.mp4", format="mp4")})
-
-        wandb.finish()
+    media.write_video(output_path.with_suffix(".mp4"), frames, fps=output_fps)
 
 
 def main(
   input_file: str,
   output_name: str,
-  input_fps: float = 30.0,
+  input_fps: float = 50.0,
   output_fps: float = 50.0,
   device: str = "cuda:0",
   render: bool = False,
@@ -356,6 +311,10 @@ def main(
     render: Whether to render the simulation and save a video.
     line_range: Range of lines to process from the CSV file.
   """
+  if not all(np.isfinite(fps) and fps > 0 for fps in (input_fps, output_fps)):
+    raise ValueError("Frame rates must be positive and finite.")
+  if Path(output_name).suffix.lower() != ".npz":
+    raise ValueError("--output-name must be a local .npz file path.")
   if device.startswith("cuda") and not torch.cuda.is_available():
     print("[WARNING]: CUDA is not available. Falling back to CPU. This may be slow.")
     device = "cpu"
@@ -363,7 +322,7 @@ def main(
   sim_cfg = SimulationCfg()
   sim_cfg.mujoco.timestep = 1.0 / output_fps
 
-  scene = Scene(unitree_g1_flat_tracking_env_cfg().scene, device=device)
+  scene = Scene(SceneCfg(entities={"robot": get_e1_25dof_robot_cfg()}), device=device)
   model = scene.compile()
 
   sim = Simulation(num_envs=1, cfg=sim_cfg, model=model, device=device)
@@ -391,37 +350,7 @@ def main(
   run_sim(
     sim=sim,
     scene=scene,
-    joint_names=[
-      "left_hip_pitch_joint",
-      "left_hip_roll_joint",
-      "left_hip_yaw_joint",
-      "left_knee_joint",
-      "left_ankle_pitch_joint",
-      "left_ankle_roll_joint",
-      "right_hip_pitch_joint",
-      "right_hip_roll_joint",
-      "right_hip_yaw_joint",
-      "right_knee_joint",
-      "right_ankle_pitch_joint",
-      "right_ankle_roll_joint",
-      "waist_yaw_joint",
-      "waist_roll_joint",
-      "waist_pitch_joint",
-      "left_shoulder_pitch_joint",
-      "left_shoulder_roll_joint",
-      "left_shoulder_yaw_joint",
-      "left_elbow_joint",
-      "left_wrist_roll_joint",
-      "left_wrist_pitch_joint",
-      "left_wrist_yaw_joint",
-      "right_shoulder_pitch_joint",
-      "right_shoulder_roll_joint",
-      "right_shoulder_yaw_joint",
-      "right_elbow_joint",
-      "right_wrist_roll_joint",
-      "right_wrist_pitch_joint",
-      "right_wrist_yaw_joint",
-    ],
+    joint_names=CSV_JOINT_NAMES,
     input_fps=input_fps,
     input_file=input_file,
     output_fps=output_fps,
