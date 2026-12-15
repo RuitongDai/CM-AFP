@@ -1,0 +1,32 @@
+# Python 和 uv
+/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+/build/
+/dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 本地开发环境和凭据
+/.idea/
+/.vscode/
+/.aws
+.env
+.env.*
+!.env.example
+.DS_Store
+*~
+
+# MJLab、RSL-RL 和训练日志
+/logs/
+/runs/
+/wandb/
+/checkpoints/
+events.out.tfevents.*
+model_*.pt
+MUJOCO_LOG.TXT
+
