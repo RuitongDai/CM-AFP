@@ -1,0 +1,9 @@
+[project]
+name = "cm-afp"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = ["mjlab==1.6.0"]
+
+[tool.uv]
+# mjviser 0.0.17 pulls in MuJoCo 4 alongside MJLab's MuJoCo 3.11.
+constraint-dependencies = ["mjviser==0.0.14"]
