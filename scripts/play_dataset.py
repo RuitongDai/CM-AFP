@@ -3,15 +3,17 @@
 import argparse
 from pathlib import Path
 from queue import SimpleQueue
+import sys
 import time
 
 import mujoco
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cm-afp"))
+from tasks.mimic.scene import ASSETS, BOX_RGBA, MOTIONS, BoxScene, load_box_scene
 
-ASSETS = Path(__file__).resolve().parents[1] / "cm-afp" / "asset"
 MODEL = ASSETS / "robot/E1/mjcf/E1_25dof.xml"
-DATASET = ASSETS / "motion/npz"
+DATASET = MOTIONS / "npz"
 
 
 def load_motion(path: Path, model: mujoco.MjModel) -> tuple[np.ndarray, float]:
@@ -49,6 +51,18 @@ def setup_camera(camera, model):
   camera.elevation = -12
 
 
+def draw_box(scene: mujoco.MjvScene, box: BoxScene | None) -> None:
+  if box is None:
+    return
+  orientation = np.empty(9)
+  mujoco.mju_quat2Mat(orientation, box.quat)
+  mujoco.mjv_initGeom(
+    scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_BOX,
+    box.half_size, box.center_m, orientation, BOX_RGBA,
+  )
+  scene.ngeom += 1
+
+
 def play(paths, model, speed):
   import mujoco.viewer
 
@@ -59,10 +73,12 @@ def play(paths, model, speed):
 
   def select(i):
     poses, fps = load_motion(paths[i], model)
-    print(f"[{i + 1}/{len(paths)}] {paths[i].name} | {len(poses)} frames | {fps:g} Hz", flush=True)
-    return poses, fps
+    box = load_box_scene(paths[i])
+    terrain = f"box {box.size_m} m" if box else "flat"
+    print(f"[{i + 1}/{len(paths)}] {paths[i].name} | {len(poses)} frames | {fps:g} Hz | {terrain}", flush=True)
+    return poses, fps, box
 
-  poses, fps = select(index)
+  poses, fps, box = select(index)
   set_frame(model, data, poses[0])
   print("Space: pause/resume | N/P: next/previous clip | close window to exit", flush=True)
   with mujoco.viewer.launch_passive(model, data, key_callback=keys.put) as viewer:
@@ -78,16 +94,18 @@ def play(paths, model, speed):
           paused = not paused
         elif key in (ord("N"), ord("P")):
           index = (index + (1 if key == ord("N") else -1)) % len(paths)
-          poses, fps = select(index)
+          poses, fps, box = select(index)
           frame = 0
           deadline = time.monotonic()
       if frame == len(poses):
         if len(paths) > 1:
           index = (index + 1) % len(paths)
-          poses, fps = select(index)
+          poses, fps, box = select(index)
         frame = 0
       with viewer.lock():
         set_frame(model, data, poses[frame])
+        viewer.user_scn.ngeom = 0
+        draw_box(viewer.user_scn, box)
       viewer.sync()
       if not paused:
         frame += 1
@@ -100,6 +118,7 @@ def export_video(path, output, model, speed):
   import imageio_ffmpeg
 
   poses, fps = load_motion(path, model)
+  box = load_box_scene(path)
   data = mujoco.MjData(model)
   camera = mujoco.MjvCamera()
   setup_camera(camera, model)
@@ -113,6 +132,7 @@ def export_video(path, output, model, speed):
       for pose in poses:
         set_frame(model, data, pose)
         renderer.update_scene(data, camera=camera, scene_option=options)
+        draw_box(renderer.scene, box)
         writer.send(renderer.render().tobytes())
     finally:
       writer.close()

@@ -22,6 +22,11 @@ from mjlab.utils.wandb import add_wandb_tags
 from mjlab.utils.wrappers import VideoRecorder
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cm-afp"))
+from tasks.mimic.config import TASK_ID as E1_MIMIC_TASK_ID
+from tasks.mimic.scene import configure_motion_scene
+
+
 @dataclass(frozen=True)
 class TrainConfig:
   env: ManagerBasedRlEnvCfg
@@ -98,6 +103,9 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
         "  --registry-name your-org/motions/motion-name (download from WandB)\n"
         "  --env.commands.motion.motion-file /path/to/motion.npz (local file)"
       )
+
+    if task_id == E1_MIMIC_TASK_ID:
+      configure_motion_scene(cfg.env, motion_cmd.motion_file)
 
   # Enable NaN guard if requested.
   if cfg.enable_nan_guard:

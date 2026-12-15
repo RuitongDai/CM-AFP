@@ -1,0 +1,19 @@
+{
+  "size_m": [
+    0.73,
+    1.0,
+    0.632
+  ],
+  "center_m": [
+    1.92,
+    -0.14,
+    0.316
+  ],
+  "yaw_deg": 0.0,
+  "source": "Manually aligned with E1 in scripts/edit_scene.py",
+  "input_clips": [
+    "I11.npz",
+    "I12.npz"
+  ],
+  "blend_frames": 15
+}

@@ -23,6 +23,11 @@ from mjlab.viewer import NativeMujocoViewer, ViserPlayViewer
 from mjlab.viewer.viser.viewer import CheckpointManager, format_time_ago
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cm-afp"))
+from tasks.mimic.config import TASK_ID as E1_MIMIC_TASK_ID
+from tasks.mimic.scene import configure_motion_scene
+
+
 def _parse_wandb_dt(value: str | datetime) -> datetime:
   """Parse a W&B datetime string (or pass through a datetime object)."""
   if isinstance(value, str):
@@ -128,6 +133,9 @@ def run_play(task_id: str, cfg: PlayConfig):
           if art is None:
             raise RuntimeError("No motion artifact found in the run.")
           motion_cmd.motion_file = str(Path(art.download()) / "motion.npz")
+
+    if task_id == E1_MIMIC_TASK_ID:
+      configure_motion_scene(env_cfg, motion_cmd.motion_file)
 
   log_dir: Path | None = None
   resume_path: Path | None = None

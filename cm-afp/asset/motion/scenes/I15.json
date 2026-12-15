@@ -1,0 +1,14 @@
+{
+  "size_m": [
+    0.575,
+    1.0,
+    0.895
+  ],
+  "center_m": [
+    1.8825,
+    0.0,
+    0.4475
+  ],
+  "yaw_deg": 0,
+  "source": "Trajectory estimate: E1 foot support height and hand/foot trajectories. Width assumed at 1.0 m. Verify against original scene if available."
+}

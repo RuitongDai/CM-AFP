@@ -1,4 +1,4 @@
-"""RL configuration for Unitree G1 tracking task."""
+"""RL configuration for E1 25-DOF mimic task."""
 
 from mjlab.rl import (
   RslRlModelCfg,
@@ -7,8 +7,8 @@ from mjlab.rl import (
 )
 
 
-def unitree_g1_tracking_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
-  """Create RL runner configuration for Unitree G1 tracking task."""
+def e1_mimic_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
+  """Create RL runner configuration for E1 25-DOF mimic task."""
   return RslRlOnPolicyRunnerCfg(
     actor=RslRlModelCfg(
       hidden_dims=(512, 256, 128),
@@ -39,7 +39,8 @@ def unitree_g1_tracking_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
       desired_kl=0.01,
       max_grad_norm=1.0,
     ),
-    experiment_name="g1_tracking",
+    experiment_name="e1_mimic",
+    logger="tensorboard",
     save_interval=500,
     num_steps_per_env=24,
     max_iterations=30_000,
