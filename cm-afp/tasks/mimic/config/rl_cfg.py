@@ -16,7 +16,7 @@ def e1_mimic_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
       obs_normalization=True,
       distribution_cfg={
         "class_name": "GaussianDistribution",
-        "init_std": 1.0,
+        "init_std": 0.5,
         "std_type": "scalar",
       },
     ),
@@ -39,7 +39,8 @@ def e1_mimic_ppo_runner_cfg() -> RslRlOnPolicyRunnerCfg:
       desired_kl=0.01,
       max_grad_norm=1.0,
     ),
-    experiment_name="e1_mimic",
+    experiment_name="e1_mimic_reference",
+    upload_model=False,
     logger="tensorboard",
     save_interval=500,
     num_steps_per_env=24,

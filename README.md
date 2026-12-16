@@ -32,7 +32,15 @@ MJLab 的加载路径应位于 `.venv/lib/python3.13/site-packages/mjlab/`。环
 
 ## E1 Mimic 与专家轨迹
 
-任务 ID 为 `CM-AFP-Mimic-E1-25DOF`。使用 RSL-RL PPO、E1 的 25 维关节位置动作以及 50 Hz 参考。物理仿真每步 5 ms，每四步更新一次策略。
+任务 ID 为 `CM-AFP-Mimic-E1-25DOF`。使用 RSL-RL PPO 和 PRCF Reference 的残差控制。物理仿真每步 5 ms，每四步更新一次策略，与 50 Hz 参考同步。每个物理步的约束求解迭代上限为 20。
+
+策略输出 25 维残差，位置目标为 `q_target = q_ref[t] + action_scale * actions`。保留本项目的 E1 执行器、动作缩放、碰撞和 0.9 软限位系数。初始化时 MJLab 会按软限位裁剪关节位置。Actor 观测维度为 140，Critic 为 266。训练关闭观测噪声和域随机化，策略初始标准差为 0.5。
+
+训练从整段均匀分布和按失败率加权的分布各取 50% 的采样概率。增加双脚世界坐标跟踪奖励（权重 1.0，标准差 0.15 m），躯干三维位置误差超过 0.35 m 时终止。回放从第 0 帧开始，动作结束按超时重置。TensorBoard 的 `global_root_error` 和 `global_body_error` 分别记录躯干锚点和 14 个跟踪刚体的全局位置误差。
+
+无箱体的平地动作（如 `017.npz`）额外启用 `shoulders_world_position`，权重 0.5，误差尺度 0.15 m。左右肩分别计算世界坐标跟踪得分后取平均。带箱动作保留原有的攀爬奖励配置。
+
+旧版 `e1_mimic` 的 checkpoint 使用默认站姿作为动作偏置，切换后请从头训练。新 checkpoint 和 ONNX 均标有 `action_mode=e1_reference_residual_v1`。ONNX 的 `actions` 输出需要结合相同参考帧的 `joint_pos` 和本项目的 `action_scale` 计算关节目标。下一步观测中的上次动作仍使用原始残差。
 
 | 参考动作 | 场景 |
 |---|---|
@@ -85,7 +93,7 @@ MJLab 的加载路径应位于 `.venv/lib/python3.13/site-packages/mjlab/`。环
   --env.scene.num-envs 1024
 ```
 
-默认日志位于 `logs/rsl_rl/e1_mimic/`。在 CPU 上检查入口时，可使用 `--gpu-ids None --env.scene.num-envs 2 --agent.num-steps-per-env 4 --agent.max-iterations 1`。用训练时相同的参考回放 checkpoint：
+默认日志位于 `logs/rsl_rl/e1_mimic_reference/`。在 CPU 上检查入口时，可使用 `--gpu-ids None --env.scene.num-envs 2 --agent.num-steps-per-env 4 --agent.max-iterations 1`。用训练时相同的参考回放 checkpoint：
 
 ```bash
 .venv/bin/python scripts/play.py CM-AFP-Mimic-E1-25DOF \

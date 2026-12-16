@@ -108,11 +108,13 @@ def configure_motion_scene(cfg, motion_file: str | Path) -> BoxScene | None:
   if not np.isclose(fps * control_dt, 1.0):
     raise ValueError(f"{motion}: {fps:g} Hz does not match the {1 / control_dt:g} Hz task.")
   cfg.commands["motion"].motion_file = str(motion)
+  cfg.episode_length_s = (len(joints) + 2) * control_dt
   box = load_box_scene(motion)
   if box is not None:
+    # Keep the original climbing reward set for all clips with a box.
+    cfg.rewards.pop("shoulders_world_position", None)
     cfg.scene.spec_fn = box.add_to
     # Worlds simulate independently, so the single fixed geom can share one origin.
     cfg.scene.env_spacing = 0.0
-    cfg.episode_length_s = max(cfg.episode_length_s, len(joints) * control_dt)
     print(f"[INFO] Box for {motion.stem}: {box.size_m} m at {box.center_m}. {box.source}")
   return box

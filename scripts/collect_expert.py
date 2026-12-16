@@ -146,20 +146,15 @@ def main():
     policy = runner.get_inference_policy(device=args.device)
     command = env.command_manager.get_term("motion")
     recorder = Recorder(env, box)
-    env_ids = torch.tensor([0], device=args.device)
     total_frames = command.motion.time_step_total
     for path in paths:
-      wrapped.reset()
-      # MJLab's reset advances the command once. Recompute the observation at frame zero.
-      command.reset_to_frame(env_ids, 0)
-      env.scene.write_data_to_sim()
-      env.sim.forward()
-      command.update_relative_body_poses()
-      env.sim.sense()
-      obs = wrapped.get_observations()
+      obs, _ = wrapped.reset()
+      if command.time_steps[0].item() != 0:
+        raise RuntimeError("Expert recording must start at reference frame 0.")
       frames = [recorder.sample(0)]
       done = False
-      with torch.inference_mode():
+      # MJLab resets the previous rollout's metric tensors in-place on the next reset.
+      with torch.no_grad():
         for frame in range(1, total_frames):
           obs, _, dones, _ = wrapped.step(policy(obs))
           frames.append(recorder.sample(frame))

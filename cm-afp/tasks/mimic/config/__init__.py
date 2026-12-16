@@ -1,6 +1,6 @@
 from mjlab.tasks.registry import register_mjlab_task
-from mjlab.tasks.tracking.rl import MotionTrackingOnPolicyRunner
 
+from ..runner import ReferenceTrackingRunner
 from .env_cfgs import e1_mimic_env_cfg
 from .rl_cfg import e1_mimic_ppo_runner_cfg
 
@@ -11,5 +11,5 @@ register_mjlab_task(
   env_cfg=e1_mimic_env_cfg(),
   play_env_cfg=e1_mimic_env_cfg(play=True),
   rl_cfg=e1_mimic_ppo_runner_cfg(),
-  runner_cls=MotionTrackingOnPolicyRunner,
+  runner_cls=ReferenceTrackingRunner,
 )

@@ -181,7 +181,8 @@ def run_train(task_id: str, cfg: TrainConfig, log_dir: Path) -> None:
     runner.load(str(resume_path))
 
   runner.learn(
-    num_learning_iterations=cfg.agent.max_iterations, init_at_random_ep_len=True
+    num_learning_iterations=cfg.agent.max_iterations,
+    init_at_random_ep_len=task_id != E1_MIMIC_TASK_ID,
   )
 
   env.close()
